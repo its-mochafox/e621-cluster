@@ -5,23 +5,23 @@
 # gem/npm layers.
 
 # Compiles the gem bundle (native extensions need build-base and the -dev libs).
-FROM ruby:3.3.1-alpine3.20 AS ruby-builder
+FROM ruby:3.4.13-alpine3.24 AS ruby-builder
 
-RUN apk --no-cache add build-base cmake git glib-dev postgresql15-dev gcompat ragel
+RUN apk --no-cache add build-base cmake git glib-dev postgresql16-dev gcompat ragel yaml-dev zlib-dev libffi-dev
 
 COPY Gemfile Gemfile.lock ./
 
-RUN BUNDLE_IGNORE_CONFIG=true bundle install -j$(nproc) \
+RUN BUNDLE_IGNORE_CONFIG=true BUNDLE_FROZEN=true bundle install -j$(nproc) \
  && rm -rf /usr/local/bundle/cache/*.gem \
  && find /usr/local/bundle/gems/ -name "*.c" -delete \
  && find /usr/local/bundle/gems/ -name "*.o" -delete
 
 # Installs node_modules, and doubles as the donor for the node runtime itself
 # (the development stage copies node/npm binaries out of /usr/local).
-FROM node:20-alpine3.20 AS node-builder
+FROM node:26-alpine3.24 AS node-builder
 RUN apk --no-cache add git
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 
 
@@ -30,17 +30,19 @@ RUN npm ci
 # compose bind-mounts the working tree over /app, so this image only provides
 # the runtime (ruby, node, gems, node_modules) plus dev conveniences.
 
-FROM ruby:3.3.1-alpine3.20 AS development
+FROM ruby:3.4.13-alpine3.24 AS development
 
-RUN apk --no-cache add vips \
-  postgresql15-client \
+# Prod runs PostgreSQL 15, which Alpine 3.24 no longer packages. Stay on 16:
+# pg_dump 17+ writes `SET transaction_timeout` into structure.sql, which 15 rejects.
+RUN apk --no-cache add vips vips-tools \
+  postgresql16-client \
   git jemalloc tzdata \
   sudo gcompat ragel build-base \
   tmux
 
-# Alpine's ffmpeg lags behind production (6.1.x vs 8.x). Pull a fully-static,
+# Alpine's ffmpeg lags behind production (6.1.x vs 9.x). Pull a fully-static,
 # version-pinned ffmpeg/ffprobe instead so dev matches prod regardless of base image.
-COPY --from=mwader/static-ffmpeg:8.1.2 /ffmpeg /ffprobe /usr/bin/
+COPY --from=mwader/static-ffmpeg:9.1 /ffmpeg /ffprobe /usr/bin/
 
 WORKDIR /app
 
@@ -109,15 +111,22 @@ RUN RAILS_ENV=production \
 # The shipped image. Starts from a fresh base rather than development so none
 # of the build toolchain carries over; pulls gems from ruby-builder and the
 # compiled app from asset-builder.
-FROM ruby:3.3.1-alpine3.20 AS production
+FROM ruby:3.4.13-alpine3.24 AS production
+
+# Pulls in Alpine security fixes published since the base image was built.
+# Publish passes the release tag here so the CI layer cache can't serve a
+# stale upgrade; local and check builds leave it empty and may reuse one.
+ARG APK_UPGRADE_STAMP=""
 
 # Runtime dependencies only: no node, no build toolchain, no sudo, no git
 # (all gems come from rubygems; GitHelper reads DANBOORU_IMAGE_TAG instead).
-RUN apk --no-cache add vips \
-  postgresql15-client \
+RUN echo "apk upgrade stamp: ${APK_UPGRADE_STAMP}" \
+  && apk --no-cache upgrade \
+  && apk --no-cache add vips vips-tools \
+  postgresql16-client \
   jemalloc tzdata gcompat
 
-COPY --from=mwader/static-ffmpeg:8.1.2 /ffmpeg /ffprobe /usr/bin/
+COPY --from=mwader/static-ffmpeg:9.1 /ffmpeg /ffprobe /usr/bin/
 
 WORKDIR /app
 
