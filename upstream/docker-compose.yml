@@ -1,3 +1,5 @@
+name: glutamate
+
 x-environment: &common-env
   DANBOORU_HOSTNAME: localhost:${EXPOSED_SERVER_PORT:-3000}
   DANBOORU_REDIS_URL: redis://redis:${EXPOSED_REDIS_PORT:-6379}/0
@@ -12,8 +14,6 @@ x-environment: &common-env
   DANBOORU_STAFF_FILE_SECRET: 9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9d8c
   SECRET_TOKEN: 1c58518a891eff4520cadc59afa9e378a9325f1247544ff258096e497f095f45
   SESSION_SECRET_KEY: 44b4f44e9f253c406cbe727d403d500c1cecff943e4d2aea8f5447f28846fffe
-  # Hide annoying output from libvips on corrupt files
-  VIPS_WARNING: "0"
   DD_TRACE_STARTUP_LOGS: false
 
 x-depends-on: &common-depends-on
@@ -97,15 +97,15 @@ services:
       - "${EXPOSED_POSTGRES_PORT:-34517}:5432"
   
   redis:
-    image: redis:7.0.10-alpine
-    command: redis-server --save 10 1 --loglevel warning
+    image: valkey/valkey:9.0.9-alpine
+    command: valkey-server --save 10 1 --loglevel warning
     volumes:
-      - redis_data_v2:/data
+      - valkey_data:/data
     ports:
       - "${EXPOSED_REDIS_PORT:-6379}:6379"
 
   memcached:
-    image: memcached:1.5.22-alpine
+    image: memcached:1.6.46-alpine
 
   opensearch:
     image: opensearchproject/opensearch:2.9.0
@@ -124,7 +124,7 @@ services:
       test: curl "opensearch:9200/_cluster/health?wait_for_status=yellow&timeout=2s"
 
   iqdb:
-    image: ghcr.io/e621ng/eris:1.0.0
+    image: ghcr.io/e621ng/eris:1.0.3
     environment:
       ERIS_DATABASE_URL: postgres://e621@postgres:5432/eris
     depends_on:
@@ -281,7 +281,7 @@ volumes:
   post_data:
   opensearch_data:
   db_data:
-  redis_data_v2:
+  valkey_data:
   node_modules:
   rubocop_cache:
   discord_joiner_data:
